@@ -14,4 +14,4 @@ Na frequência por turma, alunos com ausência parcial causada por entrada atras
 
 ## Botões
 
-Os botões usam a mesma cor azul ao passar o cursor, inclusive os botões de ação das diferentes telas.
+Todos os botões de todas as telas têm o mesmo destaque ao passar o cursor: fundo e borda azuis (`--univap-botao-hover`, `#235789`) e texto branco, com transição curta (desligada para quem pede menos movimento no sistema). A regra fica no fim de `css/univap-theme.css` e vale para botões de qualquer cor (primário, verde, amarelo, vermelho, contornado), para o botão "Escolher arquivo" dos anexos e para as opções Entrada/Saída ainda não marcadas em Entradas e Saídas (a opção marcada mantém o verde ou o vermelho). Ficam de fora o fundo escurecido do menu do celular, que é um botão invisível, e o "X" de fechar das janelas, que é só um ícone.

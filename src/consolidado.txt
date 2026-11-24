@@ -1764,6 +1764,7 @@ import { MovimentacaoService } from "../services/MovimentacaoService";
 import { Movimentacao } from "../models/Movimentacao";
 import { StandardResponse } from "../http/StandardResponse";
 import { BaseController } from "./BaseController";
+import { uploadDirMovimentacao } from "../middlewares/UploadMiddleware";
 // NOVO: logger (padrão de logs)
 import { createLogger } from "../logging/Logger";
 
@@ -1820,14 +1821,16 @@ export class MovimentacaoController extends BaseController {
             await fs.promises.unlink(request.file.path).catch(() => {});
             StandardResponse.notFound("Movimentação não encontrada.").send(response); return;
         }
-        if (anterior.nomeArquivo) await fs.promises.unlink(path.resolve(__dirname, "../../uploads/movimentacao", path.basename(anterior.nomeArquivo))).catch(() => {});
+        if (anterior.nomeArquivo) await fs.promises.unlink(path.join(uploadDirMovimentacao, path.basename(anterior.nomeArquivo))).catch(() => {});
         StandardResponse.success("Imagem anexada com sucesso", {}).send(response);
     };
 
     obterArquivo = async (request: Request, response: Response): Promise<void> => {
         const item = await this.movimentacaoService.buscar(String(request.params.id));
         if (!item?.nomeArquivo) { StandardResponse.notFound("Imagem não encontrada.").send(response); return; }
-        response.sendFile(path.resolve(__dirname, "../../uploads/movimentacao", path.basename(item.nomeArquivo)));
+        // Com `root`, o Express só confere o nome do arquivo; sem ele, uma pasta do caminho que
+        // comece por ponto (ex.: `.claude`, `.local`) fazia toda imagem responder 404.
+        response.sendFile(path.basename(item.nomeArquivo), { root: uploadDirMovimentacao });
     };
 
     findAll = async (request: Request, response: Response): Promise<void> => {
@@ -1913,8 +1916,10 @@ export class RegistroController extends BaseController {
             return;
         }
 
+        // Devolve o registro gravado: se a chamada do dia já existia, é ele (com o id) que a tela
+        // precisa guardar para corrigir depois, não o objeto recebido, que não tem id.
         StandardResponse.created("Registro cadastrado com sucesso", {
-            registros: [novoRegistro]
+            registros: [resultado]
         }).send(response);
     };
 
@@ -4340,6 +4345,10 @@ import { createLogger } from "../logging/Logger";
 
 const log = createLogger("RegistroDAO");
 
+/** Inserções feitas por este servidor; ver RegistroDAO.chavesDuplicadas. */
+let insercoesDesteServidor = 0;
+let cacheDuplicadas: { total: number; chaves: Promise<Set<string>> } | null = null;
+
 export class RegistroDAO {
     private _database: MongoDatabase;
 
@@ -4382,6 +4391,7 @@ export class RegistroDAO {
         };
 
         const result = await collection.insertOne(doc);
+        insercoesDesteServidor++;
         if (!result.insertedId) {
             log.error("falha ao inserir registro", { matricula: registro.matricula });
             throw new Error("Falha ao inserir registro");
@@ -4470,6 +4480,90 @@ export class RegistroDAO {
             total: result.modifiedCount,
         });
         return result.modifiedCount;
+    }
+
+    /**
+     * Registros vigentes: um por aluno, dia e disciplina. A chamada geral é uma por aluno e dia,
+     * mas a base pode ter duplicatas (envios simultâneos ou antigos). Cada tela desempatava de
+     * um jeito, e a mesma falta aparecia num relatório e sumia em outro. Aqui vale sempre o
+     * registro alterado por último (empate: o criado por último), e o filtro de falta vem
+     * depois, para uma duplicata antiga com falta não vencer a correção para presença.
+     */
+    private async consultarVigentes(filtroBase: Filter<Document>, filtroDepois?: Filter<Document>): Promise<Registro[]> {
+        const collection = await this.getCollection();
+        const [docs, duplicadas] = await Promise.all([
+            collection.find(filtroDepois ? { $and: [filtroBase, filtroDepois] } : filtroBase).toArray(),
+            RegistroDAO.chavesDuplicadas(collection)
+        ]);
+        // Caminho comum: nenhuma das chaves lidas tem duplicata, e a consulta simples já é a resposta.
+        const emDisputa = new Map<string, Filter<Document>>();
+        const lidosEmDisputa = new Set<string>();
+        const unicos: Document[] = docs.filter(doc => {
+            const chave = RegistroDAO.chaveDaChamada(doc.matricula, doc.dia, doc.codDisciplina);
+            if (!chave || !duplicadas.has(chave)) return true;
+            const inicio = new Date(Date.UTC(doc.dia.getUTCFullYear(), doc.dia.getUTCMonth(), doc.dia.getUTCDate()));
+            emDisputa.set(chave, { matricula: doc.matricula, dia: { $gte: inicio, $lt: new Date(inicio.getTime() + 86400000) } });
+            lidosEmDisputa.add(String(doc._id));
+            return false;
+        });
+        if (emDisputa.size > 0) {
+            // Só as chaves em disputa passam pelo desempate, dentro do mesmo recorte da consulta.
+            const etapas: Document[] = [
+                { $match: { $and: [filtroBase, { $or: [...emDisputa.values()] }] } },
+                { $addFields: { _momento: { $ifNull: ["$auditoria.alteradoEm", "$auditoria.criadoEm"] } } },
+                { $sort: { _momento: -1, _id: -1 } }
+            ];
+            const vistas = new Set<string>();
+            for (const doc of await collection.aggregate(etapas).toArray()) {
+                const chave = RegistroDAO.chaveDaChamada(doc.matricula, doc.dia, doc.codDisciplina);
+                if (!chave || !emDisputa.has(chave) || vistas.has(chave)) continue;
+                vistas.add(chave);
+                // A vigente só entra se a consulta original também a trouxe (passou pelo filtro de
+                // falta ou situação); se a mais recente não passa, a duplicata antiga não a substitui.
+                if (lidosEmDisputa.has(String(doc._id))) unicos.push(doc);
+            }
+        }
+        return unicos.map(doc => this.toRegistro(doc));
+    }
+
+    /** Chave de uma chamada: aluno, dia do calendário (UTC) e disciplina. Sem chave para `dia` fora do tipo data. */
+    private static chaveDaChamada(matricula: unknown, dia: unknown, codDisciplina: unknown): string | null {
+        if (!(dia instanceof Date) || isNaN(dia.getTime())) return null;
+        return `${String(matricula)}|${dia.toISOString().slice(0, 10)}|${String(codDisciplina ?? "").trim().toUpperCase()}`;
+    }
+
+    /**
+     * Chaves com mais de uma chamada ativa. A conta percorre a coleção (~0,2 s com 80 mil
+     * registros), então é guardada e refeita só quando o total de documentos muda por algo que
+     * não foi uma inserção deste servidor, que já não cria duplicatas (RegistroService.create).
+     * Exclusão lógica não muda o total; uma chave que deixou de ser duplicada só passa pelo
+     * desempate à toa, sem mudar o resultado.
+     */
+    private static async chavesDuplicadas(collection: Collection<Document>): Promise<Set<string>> {
+        const total = (await collection.estimatedDocumentCount()) - insercoesDesteServidor;
+        if (cacheDuplicadas?.total !== total) {
+            const chaves = collection.aggregate([
+                { $match: { "auditoria.deletadoEm": null, dia: { $type: "date" } } },
+                {
+                    $group: {
+                        _id: {
+                            $concat: [
+                                { $toString: "$matricula" }, "|",
+                                { $dateToString: { format: "%Y-%m-%d", date: "$dia" } }, "|",
+                                { $toUpper: { $trim: { input: { $toString: { $ifNull: ["$codDisciplina", ""] } } } } }
+                            ]
+                        },
+                        n: { $sum: 1 }
+                    }
+                },
+                { $match: { n: { $gt: 1 } } }
+            ], { allowDiskUse: true }).toArray().then(grupos => new Set(grupos.map(grupo => String(grupo._id))));
+            const entrada = { total, chaves };
+            cacheDuplicadas = entrada;
+            // Falhou: a próxima consulta tenta de novo em vez de guardar o erro.
+            chaves.catch(() => { if (cacheDuplicadas === entrada) cacheDuplicadas = null; });
+        }
+        return cacheDuplicadas!.chaves;
     }
 
     private toRegistro(doc: any): Registro {
@@ -4575,34 +4669,24 @@ export class RegistroDAO {
 
     public async findAusentesEntrada(matriculas: string[], dia: Date): Promise<Registro[]> {
         log.debug("findAusentesEntrada()", { totalMatriculas: matriculas.length, dia });
-        const collection = await this.getCollection();
-
         const { inicioDia, fimDia } = RegistroDAO.limitesDoDiaUtc(dia);
-
-        const filter: Filter<Document> = {
+        return this.consultarVigentes({
             matricula: { $in: matriculas },
             dia: { $gte: inicioDia, $lte: fimDia },
-            falta: true,
             "auditoria.deletadoEm": null
-        };
-
-        const cursor = collection.find(filter);
-        const docs = await cursor.toArray();
-        return docs.map(doc => this.toRegistro(doc));
+        }, { falta: true });
     }
 
     /** Retorna a chamada geral já gravada para uma turma em uma data. */
     public async findChamadaPorTurmaEDia(turma: string, dia: Date): Promise<Registro[]> {
         log.debug("findChamadaPorTurmaEDia()", { turma, dia });
-        const collection = await this.getCollection();
         const { inicioDia, fimDia } = RegistroDAO.limitesDoDiaUtc(dia);
-        const docs = await collection.find({
+        return this.consultarVigentes({
             turma,
             codDisciplina: "GERAL",
             dia: { $gte: inicioDia, $lte: fimDia },
             "auditoria.deletadoEm": null
-        }).toArray();
-        return docs.map(doc => this.toRegistro(doc));
+        });
     }
 
     /**
@@ -4612,11 +4696,9 @@ export class RegistroDAO {
      */
     public async findNoPeriodo(dataInicio: Date, dataFim: Date, turma?: string): Promise<Registro[]> {
         log.debug("findNoPeriodo()", { dataInicio, dataFim, turma });
-        const collection = await this.getCollection();
         const filtro: Filter<Document> = { "auditoria.deletadoEm": null, dia: { $gte: dataInicio, $lte: dataFim } };
         if (turma !== undefined) filtro.turma = turma;
-        const docs = await collection.find(filtro).toArray();
-        return docs.map(doc => this.toRegistro(doc));
+        return this.consultarVigentes(filtro);
     }
 
     /**
@@ -4625,13 +4707,10 @@ export class RegistroDAO {
      */
     public async findFaltasOuDasMatriculasNoPeriodo(dataInicio: Date, dataFim: Date, matriculas: string[]): Promise<Registro[]> {
         log.debug("findFaltasOuDasMatriculasNoPeriodo()", { dataInicio, dataFim, matriculas: matriculas.length });
-        const collection = await this.getCollection();
-        const docs = await collection.find({
-            "auditoria.deletadoEm": null,
-            dia: { $gte: dataInicio, $lte: dataFim },
-            $or: [{ falta: true }, { matricula: { $in: matriculas } }]
-        }).toArray();
-        return docs.map(doc => this.toRegistro(doc));
+        return this.consultarVigentes(
+            { "auditoria.deletadoEm": null, dia: { $gte: dataInicio, $lte: dataFim } },
+            { $or: [{ falta: true }, { matricula: { $in: matriculas } }] }
+        );
     }
 
     /** Registros ativos do dia do calendário (UTC), opcionalmente de uma turma. */
@@ -4642,8 +4721,7 @@ export class RegistroDAO {
 
     /** Faltas do fechamento incluem abonadas e excluem dispensadas e excluídas. */
     public async findFaltasParaFechamento(): Promise<Registro[]> {
-        const docs = await (await this.getCollection()).find({ "auditoria.deletadoEm": null, falta: true, situacao: { $ne: "Dispensada" } }).toArray();
-        return docs.map(doc => this.toRegistro(doc));
+        return this.consultarVigentes({ "auditoria.deletadoEm": null }, { falta: true, situacao: { $ne: "Dispensada" } });
     }
 
     /** Faltas que contam (nem abonadas nem dispensadas), de todo o histórico. */
@@ -4661,15 +4739,15 @@ export class RegistroDAO {
     /** Registro geral (chamada do dia) já gravado para o aluno, se houver. */
     public async findGeralDoAlunoNoDia(matricula: string, dia: Date): Promise<Registro | null> {
         log.debug("findGeralDoAlunoNoDia()", { matricula, dia });
-        const collection = await this.getCollection();
         const { inicioDia, fimDia } = RegistroDAO.limitesDoDiaUtc(dia);
-        const doc = await collection.findOne({
+        // Corrige a mesma chamada que os relatórios leem (a vigente), não uma duplicata antiga.
+        const [vigente] = await this.consultarVigentes({
             matricula,
             codDisciplina: "GERAL",
             dia: { $gte: inicioDia, $lte: fimDia },
             "auditoria.deletadoEm": null
         });
-        return doc ? this.toRegistro(doc) : null;
+        return vigente ?? null;
     }
 
     /** Os dias são gravados à meia-noite UTC; a consulta usa o mesmo dia do calendário em UTC. */
@@ -6072,7 +6150,7 @@ log.debug("configurado", {
     tiposPermitidos: [".jpg", ".jpeg", ".pdf"],
 });
 // Imagens de movimentações ficam fora da área pública e são acessadas por rota autenticada.
-const uploadDirMovimentacao = path.resolve(__dirname, "../../uploads/movimentacao");
+export const uploadDirMovimentacao = path.resolve(__dirname, "../../uploads/movimentacao");
 fs.mkdirSync(uploadDirMovimentacao, { recursive: true });
 export const uploadMovimentacaoMiddleware = multer({
     storage: multer.diskStorage({
@@ -10957,6 +11035,9 @@ ARQUIVO: public\Movimentacoes.html
     .tipo input:checked + span { color: #fff; border-color: transparent; }
     .tipo .entrada input:checked + span { background: #1c7a3e; }
     .tipo .saida input:checked + span { background: #a6231e; }
+    /* Opção ainda não marcada segue o padrão de hover dos botões; a marcada mantém sua cor. */
+    .tipo span { transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
+    .tipo input:not(:checked) + span:hover { background: var(--univap-botao-hover); border-color: var(--univap-botao-hover); color: #fff; }
     .hint { color: #667085; font-size: 12px; margin: -8px 0 16px; }
     .btn { width: 100%; border: 0; border-radius: 4px; padding: 11px 16px; background: #163b6b; color: #fff; font-weight: bold; cursor: pointer; }
     .btn:disabled { opacity: .6; cursor: wait; }
@@ -11069,19 +11150,32 @@ ARQUIVO: public\Movimentacoes.html
     }
     function renderHistorico(registros) {
       if (!registros.length) { $('historico').textContent = 'Nenhuma movimentação registrada.'; return; }
-      $('historico').innerHTML = `<table><thead><tr><th>Aluno</th><th>Data</th><th>Hora</th><th>Tipo</th><th>Motivo</th><th>Imagem</th></tr></thead><tbody>${registros.map(item => `<tr><td>${escaparHtml(item.nomeAluno)}<br><small>${escaparHtml(item.matricula)}</small></td><td>${formatarDataLocal(item.data)}</td><td>${escaparHtml(item.horario)}</td><td><span class="badge ${item.tipo === 'saida' ? 'saida' : 'entrada'}">${item.tipo === 'entrada' ? 'Entrada' : 'Saída'}</span></td><td>${escaparHtml(item.motivo || '-')}</td><td>${item.nomeArquivo ? `<button class="btn ver-imagem" type="button" data-id="${escaparHtml(item.idMovimentacao)}">Ver imagem</button>` : '-'}</td></tr>`).join('')}</tbody></table>`;
+      $('historico').innerHTML = `<table><thead><tr><th>Aluno</th><th>Data</th><th>Hora</th><th>Tipo</th><th>Motivo</th><th>Imagem</th></tr></thead><tbody>${registros.map(item => `<tr><td>${escaparHtml(item.nomeAluno)}<br><small>${escaparHtml(item.matricula)}</small></td><td>${formatarDataLocal(item.data)}</td><td>${escaparHtml(item.horario)}</td><td><span class="badge ${item.tipo === 'saida' ? 'saida' : 'entrada'}">${item.tipo === 'entrada' ? 'Entrada' : 'Saída'}</span></td><td>${escaparHtml(item.motivo || '-')}</td><td>${item.nomeArquivo ? `<button class="btn ver-imagem" type="button" data-id="${escaparHtml(item.idMovimentacao)}" data-matricula="${escaparHtml(item.matricula)}">Ver imagem</button>` : '-'}</td></tr>`).join('')}</tbody></table>`;
       montarControlesListagem($('historico'), $('historico').querySelector('table'), { colunaOrdenacao: 0 });
       $('historico').querySelectorAll('.ver-imagem').forEach(botao => botao.addEventListener('click', async () => {
+        // A aba é aberta no clique (antes da espera), senão o navegador a bloqueia como pop-up.
+        const janela = window.open('', '_blank');
         const resposta = await fetch(`api/v1/movimentacoes/${encodeURIComponent(botao.dataset.id)}/arquivo`, { headers: { Authorization: `Bearer ${token}` } });
-        if (!resposta.ok) { mostrarMensagem('Não foi possível carregar a imagem.', 'error'); return; }
-        const url = URL.createObjectURL(await resposta.blob());
-        const link = document.createElement('a'); link.href = url; link.download = 'imagem-movimentacao'; link.click();
+        if (!resposta.ok) { janela?.close(); mostrarMensagem('Não foi possível carregar a imagem.', 'error'); return; }
+        const imagem = await resposta.blob();
+        const url = URL.createObjectURL(imagem);
+        if (janela) {
+          janela.location.href = url;
+        } else {
+          // Pop-ups bloqueados: baixa a imagem com o nome do aluno e a extensão certa.
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `imagem-${botao.dataset.matricula || 'movimentacao'}.${imagem.type === 'image/png' ? 'png' : 'jpg'}`;
+          link.click();
+        }
         setTimeout(() => URL.revokeObjectURL(url), 60000);
       }));
     }
     function limparCamposDeAluno() {
       $('matricula-aluno').value = '';
       $('nome-aluno').value = '';
+      // Motivo e imagem são de cada aluno: o próximo não herda os do anterior.
+      $('motivo').value = '';
       $('arquivo').value = '';
       $('matricula-aluno').focus();
     }
@@ -14131,11 +14225,41 @@ textarea.form-control:focus {
   }
 }
 
-/* Padrão de destaque para botões em todas as telas. */
-button:not(:disabled):hover, .btn:not(:disabled):hover, a.btn:hover {
-  background-color: #235789 !important;
-  border-color: #235789 !important;
+/*
+ * Padrão único de destaque (hover) para todos os botões de todas as telas: fundo azul
+ * --univap-botao-hover, borda igual e texto branco, inclusive o "Escolher arquivo" dos
+ * anexos. Ficam de fora o fundo escurecido do menu do celular (.navbar-overlay), que é um
+ * botão invisível, e o "X" de fechar do Bootstrap (.btn-close), que é só um ícone.
+ */
+:root {
+  --univap-botao-hover: #235789;
+}
+button,
+.btn,
+input[type="button"],
+input[type="submit"],
+input[type="reset"],
+input[type="file"]::file-selector-button {
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+button:not(:disabled):not(.navbar-overlay):not(.btn-close):hover,
+.btn:not(:disabled):not(.disabled):not(.btn-close):hover,
+a.btn:hover,
+input[type="button"]:not(:disabled):hover,
+input[type="submit"]:not(:disabled):hover,
+input[type="reset"]:not(:disabled):hover,
+input[type="file"]:not(:disabled)::file-selector-button:hover {
+  background-color: var(--univap-botao-hover) !important;
+  border-color: var(--univap-botao-hover) !important;
   color: #fff !important;
+  filter: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  button,
+  .btn,
+  input[type="file"]::file-selector-button {
+    transition: none;
+  }
 }
 
 ======================================================================
@@ -17475,6 +17599,13 @@ const log = createLogger("RegistroService");
 
 const CARGOS_ACESSO_TOTAL = ["Processo Pedagógico"];
 
+/**
+ * Gravações da chamada geral do mesmo aluno e dia, uma de cada vez (no processo inteiro).
+ * Sem isso, dois envios simultâneos (dois aparelhos, rede lenta) passavam juntos pela busca
+ * do registro existente e criavam duas chamadas para o mesmo dia.
+ */
+const gravacoesDaChamada = new Map<string, Promise<unknown>>();
+
 export class RegistroService {
     private _registroDAO: RegistroDAO;
     private _alunoDAO: AlunoDAO;
@@ -17507,6 +17638,19 @@ export class RegistroService {
 
     //create
     public create = async (registro: Registro, funcionarioLogado: Funcionario): Promise<Registro> => {
+        if (registro.codDisciplina !== "GERAL") return this.criar(registro, funcionarioLogado);
+        const chave = `${registro.matricula}|${diaGravado(registro.dia)}`;
+        const anterior = gravacoesDaChamada.get(chave) ?? Promise.resolve();
+        const atual = anterior.catch(() => undefined).then(() => this.criar(registro, funcionarioLogado));
+        gravacoesDaChamada.set(chave, atual);
+        try {
+            return await atual;
+        } finally {
+            if (gravacoesDaChamada.get(chave) === atual) gravacoesDaChamada.delete(chave);
+        }
+    };
+
+    private criar = async (registro: Registro, funcionarioLogado: Funcionario): Promise<Registro> => {
         log.debug("create()", { matricula: registro.matricula, codDisciplina: registro.codDisciplina });
 
         const cargosPermitidos = ["Inspetor", "Processo Pedagógico"];
@@ -17875,14 +18019,26 @@ export class RelatorioService {
      * 07:50 e está presente na aula iniciada às 08:40.
      */
     private faltaNoHorario(registro: Registro, movimentacoes: Movimentacao[], horarioInicio: string): boolean {
-        const doAlunoNoDia = this.movimentacoesDoAlunoNoDia(registro, movimentacoes);
-        let falta = doAlunoNoDia[0]?.tipo === "entrada" || registro.falta;
-        doAlunoNoDia
-            .filter(movimentacao => movimentacao.horario <= horarioInicio)
-            .forEach(movimentacao => {
-                falta = movimentacao.tipo === "saida";
-            });
-        return falta;
+        return this.estadoNaAula(registro.falta, this.movimentacoesDoAlunoNoDia(registro, movimentacoes), horarioInicio).ausente;
+    }
+
+    /**
+     * Regra única de ausência por aula, usada pelo painel, pelos relatórios e pelos CSVs.
+     * A chamada dá o estado inicial (uma entrada no dia também implica ausência inicial) e cada
+     * movimento até o início da aula muda o estado. A causa diz em qual CSV a aula entra:
+     * `entrada` (chegou depois da aula), `saida` (saiu antes dela) ou `chamada` (falta da chamada).
+     * `movimentos` precisa estar em ordem de horário.
+     */
+    private estadoNaAula(faltaNaChamada: boolean, movimentos: Movimentacao[], horarioInicio: string): { ausente: boolean; causa: "" | "chamada" | "entrada" | "saida" } {
+        let ausente = movimentos[0]?.tipo === "entrada" || Boolean(faltaNaChamada);
+        let causa: "" | "chamada" | "entrada" | "saida" = ausente ? "chamada" : "";
+        for (const movimento of movimentos) {
+            if (movimento.horario > horarioInicio) break;
+            ausente = movimento.tipo === "saida";
+            causa = ausente ? "saida" : "";
+        }
+        if (ausente && causa === "chamada" && movimentos.some(m => m.tipo === "entrada" && m.horario > horarioInicio)) causa = "entrada";
+        return { ausente, causa };
     }
 
     private faltaConsiderandoMovimentacao(registro: Registro, movimentacoes: Movimentacao[]): boolean {
@@ -17988,6 +18144,26 @@ export class RelatorioService {
         return aulas.some(aula => this.faltaNoHorario(registro, movimentacoes, aula.horaInicio));
     }
 
+    /**
+     * Situação do dia no painel, com a mesma regra do fechamento: "Atrasado" só quando alguma
+     * aula perdida vai para o CSV de atrasados; quem saiu e voltou perdeu aulas por saída e
+     * aparece como "Ausente", como no CSV de antecipados.
+     */
+    private situacaoNoPainel(registro: Registro, movimentacoes: Movimentacao[], grades: GradeHorario[]): string {
+        const movimentos = this.movimentacoesDoAlunoNoDia(registro, movimentacoes);
+        const aulas = registro.codDisciplina.trim().toUpperCase() === "GERAL"
+            ? this.aulasDaTurmaNoDia(registro.turma, this.diaSemanaDaData(registro.dia), grades)
+            : [];
+        if (aulas.length === 0) {
+            // Sem grade (ou registro por disciplina) não há aulas para classificar: vale a regra anterior.
+            if (!this.possuiFaltaNaGradeDoDia(registro, movimentacoes, grades)) return "Presente";
+            return movimentos.some(movimento => movimento.tipo === "entrada") ? "Atrasado" : "Ausente";
+        }
+        const estados = aulas.map(aula => this.estadoNaAula(registro.falta, movimentos, aula.horaInicio));
+        if (!estados.some(estado => estado.ausente)) return "Presente";
+        return estados.some(estado => estado.ausente && estado.causa === "entrada") ? "Atrasado" : "Ausente";
+    }
+
     /** Uma chamada salva prova o vínculo do aluno naquele dia, mesmo em cadastros importados depois. */
     private async incluirAlunosComRegistros(alunos: Awaited<ReturnType<AlunoDAO["findAll"]>>, registros: Registro[]): Promise<void> {
         const faltantes = new Set(registros.map(r => r.matricula).filter(m => !alunos.some(a => a.matricula === m)));
@@ -18022,10 +18198,7 @@ export class RelatorioService {
                 if (registroDoDia.situacao !== "Normal") {
                     situacao = registroDoDia.situacao;
                 } else {
-                    const possuiFalta = this.possuiFaltaNaGradeDoDia(registroDoDia, movimentacoes, grades);
-                    const possuiEntrada = this.movimentacoesDoAlunoNoDia(registroDoDia, movimentacoes)
-                        .some(movimentacao => movimentacao.tipo === "entrada");
-                    situacao = possuiFalta ? (possuiEntrada ? "Atrasado" : "Ausente") : "Presente";
+                    situacao = this.situacaoNoPainel(registroDoDia, movimentacoes, grades);
                 }
             }
 
@@ -18210,13 +18383,7 @@ export class RelatorioService {
                 if (!abono && aluno && estaDispensado(aluno.idAluno, aula.cod, data)) {
                     return { aula, ausente: false, causa: '' };
                 }
-                let ausente = movimentos[0]?.tipo === 'entrada' || Boolean(registroDaAula?.falta);
-                let causa: string = ausente ? 'chamada' : ''; 
-                movimentos.filter(m => m.horario <= aula.horaInicio).forEach(m => {
-                    ausente = m.tipo === 'saida';
-                    causa = ausente ? 'saida' : '';
-                });
-                if (ausente && causa === 'chamada' && movimentos.some(m => m.tipo === 'entrada' && m.horario > aula.horaInicio)) causa = 'entrada';
+                const { ausente, causa } = this.estadoNaAula(Boolean(registroDaAula?.falta), movimentos, aula.horaInicio);
                 return { aula, ausente: Boolean(abono) || ausente, causa };
             });
             const faltouDiaTodo = resultado.every(item => item.ausente);

@@ -2,7 +2,7 @@
 
 ## Testes automatizados
 
-Execute `npm run build` e depois `node --test tests/abonos-csv.test.cjs tests/fechamento.test.cjs tests/turmas-chamada.test.mjs tests/importacao.test.mjs` para verificar o fechamento, o CSV de abonados e o fechamento diário. Esses testes não precisam de banco de dados.
+Execute `npm run build` e depois `node --test tests/abonos-csv.test.cjs tests/fechamento.test.cjs tests/turmas-chamada.test.mjs tests/importacao.test.mjs` para verificar o fechamento, o CSV de abonados e o fechamento diário. Esses testes não precisam de banco de dados. `tests/fechamento.test.cjs` também confere que o painel e os CSVs classificam igual (quem chegou tarde é `Atrasado`; quem saiu e voltou perdeu aulas por saída).
 ```bash
 npm test
 ```
@@ -19,6 +19,8 @@ $env:MONGOD_BINARY = "C:\Program Files\MongoDB\Server\8.3\bin\mongod.exe"
 node --test tests/fechamento-integracao.test.cjs
 node --test tests/integracao-api.test.cjs
 ```
+
+`tests/fechamento-integracao.test.cjs` grava duas chamadas gerais do mesmo aluno e dia direto no banco, como as duplicatas antigas, e confere que painel, chamada, faltas no período e fechamento leem a mesma (a alterada por último), e que cinco envios simultâneos criam uma única chamada.
 
 O teste cria uma pasta temporária para o banco e os logs, inicializa os processos de teste e os encerra ao final. Ele não usa a base configurada no `.env`. Os cenários exercitam autenticação, páginas disponíveis, funcionários, cargos, alunos, grade, chamada, relatórios, entradas e saídas, abonos, dispensas, alertas, importação e exclusão lógica. A chamada e a edição da grade também são simuladas usando os scripts das próprias telas conectados à API real.
 

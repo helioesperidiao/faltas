@@ -26,6 +26,10 @@ O custo era de processamento no serviço, não do banco. Para cada registro de c
 4. **Alertas gravados só quando mudam** (`AlertaFaltaDAO.sincronizar`, 18/11/2026): a consulta compara o cálculo com o que já está em `alertasFaltas` e grava apenas alertas novos ou diferentes, e desativa os que sumiram. Antes, regravava todos (2.437 no teste) a cada abertura do painel.
 5. **Índices no MongoDB**: `registro {dia}`, `registro {matricula, dia}` e `aluno {historicoTurmas.turma}`, criados no boot junto com os já existentes.
 
+## Chamada vigente sem custo extra (24/11/2026)
+
+Para não contar duplicatas antigas da chamada (ver `chamada-e-relatorios.md`), o `RegistroDAO` precisa saber quais chaves (aluno, dia, disciplina) têm mais de um registro. Desempatar a coleção inteira a cada consulta custava ~1,2 s a mais no fechamento e nos alertas com 80 mil registros. O DAO faz a consulta de sempre e consulta um mapa das chaves duplicadas, montado uma vez (~0,2 a 0,5 s, na primeira consulta depois de iniciar o servidor) e refeito só quando o total de documentos da coleção muda por algo que não foi inserção do próprio servidor, que já não cria duplicatas. Só as chaves em disputa passam pelo desempate. Medido com 80 mil registros: histórico de faltas 86 ms (antes 104 ms), bimestre 111 ms (antes 168 ms), um dia 12 ms (antes 15 ms); com 50 duplicatas, todas resolvidas para a vigente.
+
 ## O que ficou
 
 O fechamento do dia ainda devolve `faltasHistoricas` com todas as faltas de todos os tempos; o campo foi mantido por decisão do usuário (P-013), mesmo sem uso nas telas.

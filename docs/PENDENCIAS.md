@@ -4,6 +4,12 @@
 
 - **P-016** · 2026-11-18 · Excluir o fork `Todeschiniii/faltas`, que não será mais usado (o usuário decidiu trabalhar direto no original). Em 19/11/2026 o usuário decidiu que a IA apaga, depois que ele liberar o escopo `delete_repo` no `gh` (`gh auth refresh -h github.com -s delete_repo`, conta Todeschiniii); até lá o `gh` não tem permissão. A branch local `backup/antes-da-reescrita-2026-11-18` já foi apagada em 19/11 por decisão do usuário.
 
+- **P-019** · 2026-11-24 · Entradas e Saídas não tem como excluir nem corrigir o horário ou o tipo de uma movimentação gravada por engano. Quem registra o aluno às 07:50 e depois às 08:40 fica com as duas no histórico do dia (parece "atrasado duplicado") e o fechamento usa as duas. Reenviar o mesmo aluno, dia, horário e tipo só troca o motivo. Não foi feito agora porque não estava no pedido de 24/11 e muda a regra de gravação; a correção seria um botão de excluir (exclusão lógica) no histórico, para Processo Pedagógico.
+
+## Testes sugeridos ao usuário
+
+- **P-018** · 2026-11-24 · Em Entradas e Saídas, com o sistema atualizado: (1) clicar em **Ver imagem** de uma movimentação com anexo e conferir que a imagem abre numa nova aba (o navegador do teste automático bloqueia abas novas, então só a pessoa confirma); (2) com os dados reais da escola, gerar os CSVs de atrasados, antecipados, dia inteiro e geral de um dia em que houve falta e atraso, e comparar com o painel de frequência: quem aparece `Atrasado` ou `Ausente` no painel tem de estar no CSV geral, e quem está `Atrasado` no de atrasados. Defeito: aluno com falta no painel e fora do CSV, ou a mesma aula repetida no mesmo arquivo.
+
 ## Resolvidas
 
 - **P-001** · aberta em 2026-11-16 · resolvida em 2026-11-17 · Segredos no repositório (`.env` versionado; senha do admin e `JWT_SECRET` fixos no código e no `src/consolidado.txt`) → por decisão do usuário, só tirar do Git: `.env` deixou de ser versionado (`.gitignore`), foi criado `.env.example`, os valores fixos saíram do código (`MeuTokenJWT`, `FuncionarioService`) e o servidor recusa subir sem `JWT_SECRET`; o `consolidado.txt` foi regenerado pelo `src/context.py`. Os valores do `.env` local não mudaram e continuam no histórico do Git. Conferido: e2e "servidor não sobe sem JWT_SECRET" e `git grep` sem os valores antigos.

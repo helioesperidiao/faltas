@@ -14,7 +14,15 @@ Ao selecionar uma turma, a tela lista exatamente os alunos ativos cujo cadastro 
 
 ## Gravação e correção da chamada
 
-A chamada geral é uma por aluno e por dia. A tela grava um aluno de cada vez: um segundo clique em `Faltou` enquanto a gravação anterior ainda está em andamento é ignorado, e o envio seguinte do mesmo aluno espera o primeiro terminar para corrigir o registro já criado. No servidor, um novo envio da chamada geral para um aluno e dia que já têm registro corrige esse registro em vez de criar outro, de modo que alertas e relatórios nunca contam a mesma falta duas vezes.
+A chamada geral é uma por aluno e por dia. A tela grava um aluno de cada vez: um segundo clique em `Faltou` enquanto a gravação anterior ainda está em andamento é ignorado, e o envio seguinte do mesmo aluno espera o primeiro terminar para corrigir o registro já criado. No servidor, um novo envio da chamada geral para um aluno e dia que já têm registro corrige esse registro em vez de criar outro, e devolve esse registro com o id. As gravações da chamada geral do mesmo aluno e dia passam uma de cada vez, então dois aparelhos enviando juntos não criam duas chamadas.
+
+### Chamadas duplicadas antigas
+
+A base pode ter duas chamadas gerais do mesmo aluno e dia, gravadas antes dessa trava. Elas continuam no banco, sem exclusão, mas todas as leituras (painel, chamada, relatórios, alertas e fechamento) usam a mesma, a **vigente**: a alterada por último (em empate, a criada por último). O filtro de falta vem depois da escolha, então uma duplicata antiga com falta não vence a correção para presença, e a falta nunca é contada duas vezes. A correção pela tela grava na vigente. Detalhes de desempenho em `desempenho.md`.
+
+### Situação no painel
+
+O painel usa a mesma regra de cada aula do fechamento: `Atrasado` quando alguma aula perdida foi antes de uma entrada (vai para o CSV de atrasados); `Ausente` quando as aulas perdidas são da chamada ou de uma saída, inclusive para quem saiu e voltou depois; `Presente` quando não perdeu nenhuma aula. Sem grade para a turma no dia, vale a chamada: falta com entrada registrada é `Atrasado`, sem entrada é `Ausente`.
 
 Corrigir a chamada altera apenas presença, atraso e acompanhante. A situação `Abonada` ou `Dispensada` pertence aos fluxos de abono e dispensa e é mantida na correção.
 
