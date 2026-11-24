@@ -13,6 +13,13 @@ const log = createLogger("RegistroService");
 
 const CARGOS_ACESSO_TOTAL = ["Processo Pedagógico"];
 
+/**
+ * Gravações da chamada geral do mesmo aluno e dia, uma de cada vez (no processo inteiro).
+ * Sem isso, dois envios simultâneos (dois aparelhos, rede lenta) passavam juntos pela busca
+ * do registro existente e criavam duas chamadas para o mesmo dia.
+ */
+const gravacoesDaChamada = new Map<string, Promise<unknown>>();
+
 export class RegistroService {
     private _registroDAO: RegistroDAO;
     private _alunoDAO: AlunoDAO;
@@ -45,6 +52,19 @@ export class RegistroService {
 
     //create
     public create = async (registro: Registro, funcionarioLogado: Funcionario): Promise<Registro> => {
+        if (registro.codDisciplina !== "GERAL") return this.criar(registro, funcionarioLogado);
+        const chave = `${registro.matricula}|${diaGravado(registro.dia)}`;
+        const anterior = gravacoesDaChamada.get(chave) ?? Promise.resolve();
+        const atual = anterior.catch(() => undefined).then(() => this.criar(registro, funcionarioLogado));
+        gravacoesDaChamada.set(chave, atual);
+        try {
+            return await atual;
+        } finally {
+            if (gravacoesDaChamada.get(chave) === atual) gravacoesDaChamada.delete(chave);
+        }
+    };
+
+    private criar = async (registro: Registro, funcionarioLogado: Funcionario): Promise<Registro> => {
         log.debug("create()", { matricula: registro.matricula, codDisciplina: registro.codDisciplina });
 
         const cargosPermitidos = ["Inspetor", "Processo Pedagógico"];

@@ -96,7 +96,7 @@ log.debug("configurado", {
     tiposPermitidos: [".jpg", ".jpeg", ".pdf"],
 });
 // Imagens de movimentações ficam fora da área pública e são acessadas por rota autenticada.
-const uploadDirMovimentacao = path.resolve(__dirname, "../../uploads/movimentacao");
+export const uploadDirMovimentacao = path.resolve(__dirname, "../../uploads/movimentacao");
 fs.mkdirSync(uploadDirMovimentacao, { recursive: true });
 export const uploadMovimentacaoMiddleware = multer({
     storage: multer.diskStorage({

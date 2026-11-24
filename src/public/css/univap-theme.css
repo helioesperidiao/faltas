@@ -592,9 +592,39 @@ textarea.form-control:focus {
   }
 }
 
-/* Padrão de destaque para botões em todas as telas. */
-button:not(:disabled):hover, .btn:not(:disabled):hover, a.btn:hover {
-  background-color: #235789 !important;
-  border-color: #235789 !important;
+/*
+ * Padrão único de destaque (hover) para todos os botões de todas as telas: fundo azul
+ * --univap-botao-hover, borda igual e texto branco, inclusive o "Escolher arquivo" dos
+ * anexos. Ficam de fora o fundo escurecido do menu do celular (.navbar-overlay), que é um
+ * botão invisível, e o "X" de fechar do Bootstrap (.btn-close), que é só um ícone.
+ */
+:root {
+  --univap-botao-hover: #235789;
+}
+button,
+.btn,
+input[type="button"],
+input[type="submit"],
+input[type="reset"],
+input[type="file"]::file-selector-button {
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+button:not(:disabled):not(.navbar-overlay):not(.btn-close):hover,
+.btn:not(:disabled):not(.disabled):not(.btn-close):hover,
+a.btn:hover,
+input[type="button"]:not(:disabled):hover,
+input[type="submit"]:not(:disabled):hover,
+input[type="reset"]:not(:disabled):hover,
+input[type="file"]:not(:disabled)::file-selector-button:hover {
+  background-color: var(--univap-botao-hover) !important;
+  border-color: var(--univap-botao-hover) !important;
   color: #fff !important;
+  filter: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  button,
+  .btn,
+  input[type="file"]::file-selector-button {
+    transition: none;
+  }
 }

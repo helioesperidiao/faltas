@@ -55,8 +55,10 @@ export class RegistroController extends BaseController {
             return;
         }
 
+        // Devolve o registro gravado: se a chamada do dia já existia, é ele (com o id) que a tela
+        // precisa guardar para corrigir depois, não o objeto recebido, que não tem id.
         StandardResponse.created("Registro cadastrado com sucesso", {
-            registros: [novoRegistro]
+            registros: [resultado]
         }).send(response);
     };
 

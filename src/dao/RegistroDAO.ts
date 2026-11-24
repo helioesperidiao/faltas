@@ -8,6 +8,10 @@ import { createLogger } from "../logging/Logger";
 
 const log = createLogger("RegistroDAO");
 
+/** Inserções feitas por este servidor; ver RegistroDAO.chavesDuplicadas. */
+let insercoesDesteServidor = 0;
+let cacheDuplicadas: { total: number; chaves: Promise<Set<string>> } | null = null;
+
 export class RegistroDAO {
     private _database: MongoDatabase;
 
@@ -50,6 +54,7 @@ export class RegistroDAO {
         };
 
         const result = await collection.insertOne(doc);
+        insercoesDesteServidor++;
         if (!result.insertedId) {
             log.error("falha ao inserir registro", { matricula: registro.matricula });
             throw new Error("Falha ao inserir registro");
@@ -138,6 +143,90 @@ export class RegistroDAO {
             total: result.modifiedCount,
         });
         return result.modifiedCount;
+    }
+
+    /**
+     * Registros vigentes: um por aluno, dia e disciplina. A chamada geral é uma por aluno e dia,
+     * mas a base pode ter duplicatas (envios simultâneos ou antigos). Cada tela desempatava de
+     * um jeito, e a mesma falta aparecia num relatório e sumia em outro. Aqui vale sempre o
+     * registro alterado por último (empate: o criado por último), e o filtro de falta vem
+     * depois, para uma duplicata antiga com falta não vencer a correção para presença.
+     */
+    private async consultarVigentes(filtroBase: Filter<Document>, filtroDepois?: Filter<Document>): Promise<Registro[]> {
+        const collection = await this.getCollection();
+        const [docs, duplicadas] = await Promise.all([
+            collection.find(filtroDepois ? { $and: [filtroBase, filtroDepois] } : filtroBase).toArray(),
+            RegistroDAO.chavesDuplicadas(collection)
+        ]);
+        // Caminho comum: nenhuma das chaves lidas tem duplicata, e a consulta simples já é a resposta.
+        const emDisputa = new Map<string, Filter<Document>>();
+        const lidosEmDisputa = new Set<string>();
+        const unicos: Document[] = docs.filter(doc => {
+            const chave = RegistroDAO.chaveDaChamada(doc.matricula, doc.dia, doc.codDisciplina);
+            if (!chave || !duplicadas.has(chave)) return true;
+            const inicio = new Date(Date.UTC(doc.dia.getUTCFullYear(), doc.dia.getUTCMonth(), doc.dia.getUTCDate()));
+            emDisputa.set(chave, { matricula: doc.matricula, dia: { $gte: inicio, $lt: new Date(inicio.getTime() + 86400000) } });
+            lidosEmDisputa.add(String(doc._id));
+            return false;
+        });
+        if (emDisputa.size > 0) {
+            // Só as chaves em disputa passam pelo desempate, dentro do mesmo recorte da consulta.
+            const etapas: Document[] = [
+                { $match: { $and: [filtroBase, { $or: [...emDisputa.values()] }] } },
+                { $addFields: { _momento: { $ifNull: ["$auditoria.alteradoEm", "$auditoria.criadoEm"] } } },
+                { $sort: { _momento: -1, _id: -1 } }
+            ];
+            const vistas = new Set<string>();
+            for (const doc of await collection.aggregate(etapas).toArray()) {
+                const chave = RegistroDAO.chaveDaChamada(doc.matricula, doc.dia, doc.codDisciplina);
+                if (!chave || !emDisputa.has(chave) || vistas.has(chave)) continue;
+                vistas.add(chave);
+                // A vigente só entra se a consulta original também a trouxe (passou pelo filtro de
+                // falta ou situação); se a mais recente não passa, a duplicata antiga não a substitui.
+                if (lidosEmDisputa.has(String(doc._id))) unicos.push(doc);
+            }
+        }
+        return unicos.map(doc => this.toRegistro(doc));
+    }
+
+    /** Chave de uma chamada: aluno, dia do calendário (UTC) e disciplina. Sem chave para `dia` fora do tipo data. */
+    private static chaveDaChamada(matricula: unknown, dia: unknown, codDisciplina: unknown): string | null {
+        if (!(dia instanceof Date) || isNaN(dia.getTime())) return null;
+        return `${String(matricula)}|${dia.toISOString().slice(0, 10)}|${String(codDisciplina ?? "").trim().toUpperCase()}`;
+    }
+
+    /**
+     * Chaves com mais de uma chamada ativa. A conta percorre a coleção (~0,2 s com 80 mil
+     * registros), então é guardada e refeita só quando o total de documentos muda por algo que
+     * não foi uma inserção deste servidor, que já não cria duplicatas (RegistroService.create).
+     * Exclusão lógica não muda o total; uma chave que deixou de ser duplicada só passa pelo
+     * desempate à toa, sem mudar o resultado.
+     */
+    private static async chavesDuplicadas(collection: Collection<Document>): Promise<Set<string>> {
+        const total = (await collection.estimatedDocumentCount()) - insercoesDesteServidor;
+        if (cacheDuplicadas?.total !== total) {
+            const chaves = collection.aggregate([
+                { $match: { "auditoria.deletadoEm": null, dia: { $type: "date" } } },
+                {
+                    $group: {
+                        _id: {
+                            $concat: [
+                                { $toString: "$matricula" }, "|",
+                                { $dateToString: { format: "%Y-%m-%d", date: "$dia" } }, "|",
+                                { $toUpper: { $trim: { input: { $toString: { $ifNull: ["$codDisciplina", ""] } } } } }
+                            ]
+                        },
+                        n: { $sum: 1 }
+                    }
+                },
+                { $match: { n: { $gt: 1 } } }
+            ], { allowDiskUse: true }).toArray().then(grupos => new Set(grupos.map(grupo => String(grupo._id))));
+            const entrada = { total, chaves };
+            cacheDuplicadas = entrada;
+            // Falhou: a próxima consulta tenta de novo em vez de guardar o erro.
+            chaves.catch(() => { if (cacheDuplicadas === entrada) cacheDuplicadas = null; });
+        }
+        return cacheDuplicadas!.chaves;
     }
 
     private toRegistro(doc: any): Registro {
@@ -243,34 +332,24 @@ export class RegistroDAO {
 
     public async findAusentesEntrada(matriculas: string[], dia: Date): Promise<Registro[]> {
         log.debug("findAusentesEntrada()", { totalMatriculas: matriculas.length, dia });
-        const collection = await this.getCollection();
-
         const { inicioDia, fimDia } = RegistroDAO.limitesDoDiaUtc(dia);
-
-        const filter: Filter<Document> = {
+        return this.consultarVigentes({
             matricula: { $in: matriculas },
             dia: { $gte: inicioDia, $lte: fimDia },
-            falta: true,
             "auditoria.deletadoEm": null
-        };
-
-        const cursor = collection.find(filter);
-        const docs = await cursor.toArray();
-        return docs.map(doc => this.toRegistro(doc));
+        }, { falta: true });
     }
 
     /** Retorna a chamada geral já gravada para uma turma em uma data. */
     public async findChamadaPorTurmaEDia(turma: string, dia: Date): Promise<Registro[]> {
         log.debug("findChamadaPorTurmaEDia()", { turma, dia });
-        const collection = await this.getCollection();
         const { inicioDia, fimDia } = RegistroDAO.limitesDoDiaUtc(dia);
-        const docs = await collection.find({
+        return this.consultarVigentes({
             turma,
             codDisciplina: "GERAL",
             dia: { $gte: inicioDia, $lte: fimDia },
             "auditoria.deletadoEm": null
-        }).toArray();
-        return docs.map(doc => this.toRegistro(doc));
+        });
     }
 
     /**
@@ -280,11 +359,9 @@ export class RegistroDAO {
      */
     public async findNoPeriodo(dataInicio: Date, dataFim: Date, turma?: string): Promise<Registro[]> {
         log.debug("findNoPeriodo()", { dataInicio, dataFim, turma });
-        const collection = await this.getCollection();
         const filtro: Filter<Document> = { "auditoria.deletadoEm": null, dia: { $gte: dataInicio, $lte: dataFim } };
         if (turma !== undefined) filtro.turma = turma;
-        const docs = await collection.find(filtro).toArray();
-        return docs.map(doc => this.toRegistro(doc));
+        return this.consultarVigentes(filtro);
     }
 
     /**
@@ -293,13 +370,10 @@ export class RegistroDAO {
      */
     public async findFaltasOuDasMatriculasNoPeriodo(dataInicio: Date, dataFim: Date, matriculas: string[]): Promise<Registro[]> {
         log.debug("findFaltasOuDasMatriculasNoPeriodo()", { dataInicio, dataFim, matriculas: matriculas.length });
-        const collection = await this.getCollection();
-        const docs = await collection.find({
-            "auditoria.deletadoEm": null,
-            dia: { $gte: dataInicio, $lte: dataFim },
-            $or: [{ falta: true }, { matricula: { $in: matriculas } }]
-        }).toArray();
-        return docs.map(doc => this.toRegistro(doc));
+        return this.consultarVigentes(
+            { "auditoria.deletadoEm": null, dia: { $gte: dataInicio, $lte: dataFim } },
+            { $or: [{ falta: true }, { matricula: { $in: matriculas } }] }
+        );
     }
 
     /** Registros ativos do dia do calendário (UTC), opcionalmente de uma turma. */
@@ -310,8 +384,7 @@ export class RegistroDAO {
 
     /** Faltas do fechamento incluem abonadas e excluem dispensadas e excluídas. */
     public async findFaltasParaFechamento(): Promise<Registro[]> {
-        const docs = await (await this.getCollection()).find({ "auditoria.deletadoEm": null, falta: true, situacao: { $ne: "Dispensada" } }).toArray();
-        return docs.map(doc => this.toRegistro(doc));
+        return this.consultarVigentes({ "auditoria.deletadoEm": null }, { falta: true, situacao: { $ne: "Dispensada" } });
     }
 
     /** Faltas que contam (nem abonadas nem dispensadas), de todo o histórico. */
@@ -329,15 +402,15 @@ export class RegistroDAO {
     /** Registro geral (chamada do dia) já gravado para o aluno, se houver. */
     public async findGeralDoAlunoNoDia(matricula: string, dia: Date): Promise<Registro | null> {
         log.debug("findGeralDoAlunoNoDia()", { matricula, dia });
-        const collection = await this.getCollection();
         const { inicioDia, fimDia } = RegistroDAO.limitesDoDiaUtc(dia);
-        const doc = await collection.findOne({
+        // Corrige a mesma chamada que os relatórios leem (a vigente), não uma duplicata antiga.
+        const [vigente] = await this.consultarVigentes({
             matricula,
             codDisciplina: "GERAL",
             dia: { $gte: inicioDia, $lte: fimDia },
             "auditoria.deletadoEm": null
         });
-        return doc ? this.toRegistro(doc) : null;
+        return vigente ?? null;
     }
 
     /** Os dias são gravados à meia-noite UTC; a consulta usa o mesmo dia do calendário em UTC. */

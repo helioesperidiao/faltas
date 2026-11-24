@@ -27,6 +27,9 @@
     .tipo input:checked + span { color: #fff; border-color: transparent; }
     .tipo .entrada input:checked + span { background: #1c7a3e; }
     .tipo .saida input:checked + span { background: #a6231e; }
+    /* Opção ainda não marcada segue o padrão de hover dos botões; a marcada mantém sua cor. */
+    .tipo span { transition: background-color .15s ease, border-color .15s ease, color .15s ease; }
+    .tipo input:not(:checked) + span:hover { background: var(--univap-botao-hover); border-color: var(--univap-botao-hover); color: #fff; }
     .hint { color: #667085; font-size: 12px; margin: -8px 0 16px; }
     .btn { width: 100%; border: 0; border-radius: 4px; padding: 11px 16px; background: #163b6b; color: #fff; font-weight: bold; cursor: pointer; }
     .btn:disabled { opacity: .6; cursor: wait; }
@@ -139,19 +142,32 @@
     }
     function renderHistorico(registros) {
       if (!registros.length) { $('historico').textContent = 'Nenhuma movimentação registrada.'; return; }
-      $('historico').innerHTML = `<table><thead><tr><th>Aluno</th><th>Data</th><th>Hora</th><th>Tipo</th><th>Motivo</th><th>Imagem</th></tr></thead><tbody>${registros.map(item => `<tr><td>${escaparHtml(item.nomeAluno)}<br><small>${escaparHtml(item.matricula)}</small></td><td>${formatarDataLocal(item.data)}</td><td>${escaparHtml(item.horario)}</td><td><span class="badge ${item.tipo === 'saida' ? 'saida' : 'entrada'}">${item.tipo === 'entrada' ? 'Entrada' : 'Saída'}</span></td><td>${escaparHtml(item.motivo || '-')}</td><td>${item.nomeArquivo ? `<button class="btn ver-imagem" type="button" data-id="${escaparHtml(item.idMovimentacao)}">Ver imagem</button>` : '-'}</td></tr>`).join('')}</tbody></table>`;
+      $('historico').innerHTML = `<table><thead><tr><th>Aluno</th><th>Data</th><th>Hora</th><th>Tipo</th><th>Motivo</th><th>Imagem</th></tr></thead><tbody>${registros.map(item => `<tr><td>${escaparHtml(item.nomeAluno)}<br><small>${escaparHtml(item.matricula)}</small></td><td>${formatarDataLocal(item.data)}</td><td>${escaparHtml(item.horario)}</td><td><span class="badge ${item.tipo === 'saida' ? 'saida' : 'entrada'}">${item.tipo === 'entrada' ? 'Entrada' : 'Saída'}</span></td><td>${escaparHtml(item.motivo || '-')}</td><td>${item.nomeArquivo ? `<button class="btn ver-imagem" type="button" data-id="${escaparHtml(item.idMovimentacao)}" data-matricula="${escaparHtml(item.matricula)}">Ver imagem</button>` : '-'}</td></tr>`).join('')}</tbody></table>`;
       montarControlesListagem($('historico'), $('historico').querySelector('table'), { colunaOrdenacao: 0 });
       $('historico').querySelectorAll('.ver-imagem').forEach(botao => botao.addEventListener('click', async () => {
+        // A aba é aberta no clique (antes da espera), senão o navegador a bloqueia como pop-up.
+        const janela = window.open('', '_blank');
         const resposta = await fetch(`api/v1/movimentacoes/${encodeURIComponent(botao.dataset.id)}/arquivo`, { headers: { Authorization: `Bearer ${token}` } });
-        if (!resposta.ok) { mostrarMensagem('Não foi possível carregar a imagem.', 'error'); return; }
-        const url = URL.createObjectURL(await resposta.blob());
-        const link = document.createElement('a'); link.href = url; link.download = 'imagem-movimentacao'; link.click();
+        if (!resposta.ok) { janela?.close(); mostrarMensagem('Não foi possível carregar a imagem.', 'error'); return; }
+        const imagem = await resposta.blob();
+        const url = URL.createObjectURL(imagem);
+        if (janela) {
+          janela.location.href = url;
+        } else {
+          // Pop-ups bloqueados: baixa a imagem com o nome do aluno e a extensão certa.
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `imagem-${botao.dataset.matricula || 'movimentacao'}.${imagem.type === 'image/png' ? 'png' : 'jpg'}`;
+          link.click();
+        }
         setTimeout(() => URL.revokeObjectURL(url), 60000);
       }));
     }
     function limparCamposDeAluno() {
       $('matricula-aluno').value = '';
       $('nome-aluno').value = '';
+      // Motivo e imagem são de cada aluno: o próximo não herda os do anterior.
+      $('motivo').value = '';
       $('arquivo').value = '';
       $('matricula-aluno').focus();
     }

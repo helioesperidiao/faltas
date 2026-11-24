@@ -5,6 +5,7 @@ import { MovimentacaoService } from "../services/MovimentacaoService";
 import { Movimentacao } from "../models/Movimentacao";
 import { StandardResponse } from "../http/StandardResponse";
 import { BaseController } from "./BaseController";
+import { uploadDirMovimentacao } from "../middlewares/UploadMiddleware";
 // NOVO: logger (padrão de logs)
 import { createLogger } from "../logging/Logger";
 
@@ -61,14 +62,16 @@ export class MovimentacaoController extends BaseController {
             await fs.promises.unlink(request.file.path).catch(() => {});
             StandardResponse.notFound("Movimentação não encontrada.").send(response); return;
         }
-        if (anterior.nomeArquivo) await fs.promises.unlink(path.resolve(__dirname, "../../uploads/movimentacao", path.basename(anterior.nomeArquivo))).catch(() => {});
+        if (anterior.nomeArquivo) await fs.promises.unlink(path.join(uploadDirMovimentacao, path.basename(anterior.nomeArquivo))).catch(() => {});
         StandardResponse.success("Imagem anexada com sucesso", {}).send(response);
     };
 
     obterArquivo = async (request: Request, response: Response): Promise<void> => {
         const item = await this.movimentacaoService.buscar(String(request.params.id));
         if (!item?.nomeArquivo) { StandardResponse.notFound("Imagem não encontrada.").send(response); return; }
-        response.sendFile(path.resolve(__dirname, "../../uploads/movimentacao", path.basename(item.nomeArquivo)));
+        // Com `root`, o Express só confere o nome do arquivo; sem ele, uma pasta do caminho que
+        // comece por ponto (ex.: `.claude`, `.local`) fazia toda imagem responder 404.
+        response.sendFile(path.basename(item.nomeArquivo), { root: uploadDirMovimentacao });
     };
 
     findAll = async (request: Request, response: Response): Promise<void> => {

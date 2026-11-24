@@ -115,3 +115,43 @@ test('fechamento, anexo e abono na API com banco isolado', async () => {
   await collection.insertMany(muitos);
   assert.ok(validar(await requisicao('GET','/api/v1/movimentacoes'),200,'leitura completa').movimentacoes.length >= 206);
 });
+
+test('chamada geral duplicada: painel, relatórios e CSV leem a mesma chamada, a alterada por último', async () => {
+  const db = mongoClient.db('teste_isolado');
+  const aluno = { matricula:'87654321', alunoNome:'Aluno Duplicado', turma:'1B', curso:'Teste', serie:'1', ano:'2026', paiEmail:'pai2@example.test' };
+  validar(await requisicao('POST','/api/v1/alunos',{ aluno }),201,'criar aluno da turma 1B');
+  await db.collection('aluno').updateOne({ matricula: aluno.matricula }, { $set: { turmaInicioEm: new Date('2026-01-01T03:00:00Z') } });
+  for (const [horaInicio, horaFim, cod] of [['07:00','07:50','MAT'],['07:50','08:40','POR'],['08:40','09:30','HIS']]) {
+    validar(await requisicao('POST','/api/v1/gradehorarios',{ gradeHorario:{ turma:'1B', horaInicio, horaFim, dia:'Segunda-feira', cod, disciplina:cod } }),201,`grade ${cod}`);
+  }
+  // Duas chamadas gerais do mesmo dia, como as que a base antiga tem: a falta é a mais antiga,
+  // a correção para presença é a mais recente.
+  const dia = new Date('2026-11-16T00:00:00Z');
+  const base = { ano:2026, codDisciplina:'GERAL', horaInicio:0, horaFim:0, matricula:aluno.matricula, alunoNome:aluno.alunoNome, turma:'1B', curso:'Teste', serie:'1', dia, atrasado:'Não', nomeAcompanhante:'', situacao:'Normal' };
+  await db.collection('registro').insertMany([
+    { ...base, falta:true, auditoria:{ criadoPor:'t', criadoEm:new Date('2026-11-16T10:00:00Z'), alteradoPor:'', alteradoEm:null, deletadoPor:'', deletadoEm:null } },
+    { ...base, falta:false, auditoria:{ criadoPor:'t', criadoEm:new Date('2026-11-16T10:00:01Z'), alteradoPor:'t', alteradoEm:new Date('2026-11-16T11:00:00Z'), deletadoPor:'', deletadoEm:null } }
+  ]);
+  const ler = async () => ({
+    painel: validar(await requisicao('GET','/api/v1/relatorios/frequencia?turma=1B&dia=2026-11-16'),200,'painel').frequencia.find(a => a.matricula === aluno.matricula).situacao,
+    chamada: validar(await requisicao('GET','/api/v1/registros/chamada?turma=1B&dia=2026-11-16'),200,'chamada').registros.filter(r => r.matricula === aluno.matricula),
+    total: validar(await requisicao('GET','/api/v1/relatorios/faltas/periodo?turma=1B&dataInicio=2026-11-16&dataFim=2026-11-16'),200,'faltas no período').faltas.find(a => a.matricula === aluno.matricula).totalFaltas,
+    geral: validar(await requisicao('GET','/api/v1/relatorios/fechamento-dia?data=2026-11-16'),200,'fechamento').aulasGeral.filter(l => l.matricula === aluno.matricula).length
+  });
+  let lido = await ler();
+  assert.equal(lido.painel,'Presente'); assert.equal(lido.chamada.length,1); assert.equal(lido.chamada[0].falta,false);
+  assert.equal(lido.total,0); assert.equal(lido.geral,0);
+
+  // Corrigir pela tela grava na chamada vigente, e todos passam a ver a falta uma única vez.
+  const registro = { ano:2026, codDisciplina:'GERAL', horaInicio:0, horaFim:0, matricula:aluno.matricula, falta:true, dia:'2026-11-16', atrasado:'Não' };
+  const gravado = validar(await requisicao('POST','/api/v1/registros',{ registro }),201,'corrigir para falta').registros[0];
+  assert.ok(gravado.idRegistro, 'o reenvio devolve o id da chamada existente');
+  lido = await ler();
+  assert.equal(lido.painel,'Ausente'); assert.equal(lido.chamada.length,1); assert.equal(lido.chamada[0].falta,true);
+  assert.equal(lido.total,1); assert.equal(lido.geral,3);
+
+  // Cinco envios simultâneos da chamada de um dia sem registro criam uma única chamada.
+  const envios = await Promise.all(Array.from({ length:5 }, () => requisicao('POST','/api/v1/registros',{ registro:{ ...registro, dia:'2026-11-23' } })));
+  envios.forEach(envio => assert.equal(envio.status,201));
+  assert.equal(await db.collection('registro').countDocuments({ matricula:aluno.matricula, dia:new Date('2026-11-23T00:00:00Z'), 'auditoria.deletadoEm':null }),1);
+});
