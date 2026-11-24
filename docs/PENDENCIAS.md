@@ -6,6 +6,8 @@
 
 - **P-019** · 2026-11-24 · Entradas e Saídas não tem como excluir nem corrigir o horário ou o tipo de uma movimentação gravada por engano. Quem registra o aluno às 07:50 e depois às 08:40 fica com as duas no histórico do dia (parece "atrasado duplicado") e o fechamento usa as duas. Reenviar o mesmo aluno, dia, horário e tipo só troca o motivo. Não foi feito agora porque não estava no pedido de 24/11 e muda a regra de gravação; a correção seria um botão de excluir (exclusão lógica) no histórico, para Processo Pedagógico.
 
+- **P-020** · 2026-11-24 · Enviar ao GitHub (`origin/main`, `helioesperidiao/faltas`) os commits de 24/11 (`4a8fa04`, `0cab967` e seguintes). O push foi recusado com 403 porque o `git` e o `gh` só têm a conta `Todeschiniii`, que tem leitura no original; é preciso entrar com a conta LuanaPin-Cruz (`gh auth login` e `gh auth setup-git`) e repetir `git push origin main`.
+
 ## Testes sugeridos ao usuário
 
 - **P-018** · 2026-11-24 · Em Entradas e Saídas, com o sistema atualizado: (1) clicar em **Ver imagem** de uma movimentação com anexo e conferir que a imagem abre numa nova aba (o navegador do teste automático bloqueia abas novas, então só a pessoa confirma); (2) com os dados reais da escola, gerar os CSVs de atrasados, antecipados, dia inteiro e geral de um dia em que houve falta e atraso, e comparar com o painel de frequência: quem aparece `Atrasado` ou `Ausente` no painel tem de estar no CSV geral, e quem está `Atrasado` no de atrasados. Defeito: aluno com falta no painel e fora do CSV, ou a mesma aula repetida no mesmo arquivo.
