@@ -26,6 +26,8 @@ O teste cria uma pasta temporária para o banco e os logs, inicializa os process
 
 Essas simulações não substituem a conferência no navegador e no ambiente da escola, nem cobrem todas as combinações de dados, permissões, arquivos e dispositivos. O MongoDB deve estar instalado e a abertura de portas locais deve estar disponível para executar a integração.
 
+`tests/fechamento-integracao.test.cjs` confere também o motivo `atraso`, os horários da tarde, a recusa de entrada às 17:00 e a leitura de um registro com horário antigo.
+
 ## Roteiro ponta a ponta da API
 
 ```bash

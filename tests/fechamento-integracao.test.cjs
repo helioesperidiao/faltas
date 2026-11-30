@@ -155,3 +155,16 @@ test('chamada geral duplicada: painel, relatórios e CSV leem a mesma chamada, a
   envios.forEach(envio => assert.equal(envio.status,201));
   assert.equal(await db.collection('registro').countDocuments({ matricula:aluno.matricula, dia:new Date('2026-11-23T00:00:00Z'), 'auditoria.deletadoEm':null }),1);
 });
+
+test('motivo "atraso", horários da tarde e leitura do histórico antigo', async () => {
+  const mov = { nomeAluno:'Aluno Tarde', matricula:'55555555', data:'2026-12-01', horario:'13:30', tipo:'entrada', motivo:'atraso' };
+  const enviar = dados => requisicao('POST','/api/v1/movimentacoes/lote',{ movimentacoes:[{ ...mov, ...dados }] });
+  for (const horario of ['13:30','14:20','15:20','16:10']) validar(await enviar({ horario }),201,`entrada ${horario}`);
+  validar(await enviar({ horario:'17:00', tipo:'saida' }),201,'saída 17:00');
+  assert.equal((await enviar({ horario:'17:00' })).status,400,'17:00 é só saída');
+  assert.equal((await enviar({ horario:'13:50' })).status,400,'horário antigo não grava');
+  assert.equal((await enviar({ motivo:'inexistente' })).status,400,'motivo inválido');
+  await mongoClient.db('teste_isolado').collection('movimentacao').insertOne({ ...mov, data:new Date('2026-12-01'), horario:'13:50', auditoria:{ criadoPor:'t', criadoEm:new Date(), deletadoEm:null } });
+  const lidas = validar(await requisicao('GET','/api/v1/movimentacoes?data=2026-12-01'),200,'histórico antigo').movimentacoes;
+  assert.ok(lidas.some(m => m.horario === '13:50' && m.motivo === 'atraso'));
+});

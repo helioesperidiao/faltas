@@ -12,6 +12,8 @@
 
 - **P-018** · 2026-11-24 · Em Entradas e Saídas, com o sistema atualizado: (1) clicar em **Ver imagem** de uma movimentação com anexo e conferir que a imagem abre numa nova aba (o navegador do teste automático bloqueia abas novas, então só a pessoa confirma); (2) com os dados reais da escola, gerar os CSVs de atrasados, antecipados, dia inteiro e geral de um dia em que houve falta e atraso, e comparar com o painel de frequência: quem aparece `Atrasado` ou `Ausente` no painel tem de estar no CSV geral, e quem está `Atrasado` no de atrasados. Defeito: aluno com falta no painel e fora do CSV, ou a mesma aula repetida no mesmo arquivo.
 
+- **P-021** · 2026-11-30 · Num celular de verdade, em Entradas e Saídas: escolher **Saída**, tocar em **Adicionar à lista** e **Finalizar**; abrir um CSV de faltas e conferir que o sistema que o recebe aceita o arquivo sem a linha de cabeçalho. Defeito: botão que não responde, página rolando para o lado ou arquivo recusado.
+
 ## Resolvidas
 
 - **P-001** · aberta em 2026-11-16 · resolvida em 2026-11-17 · Segredos no repositório (`.env` versionado; senha do admin e `JWT_SECRET` fixos no código e no `src/consolidado.txt`) → por decisão do usuário, só tirar do Git: `.env` deixou de ser versionado (`.gitignore`), foi criado `.env.example`, os valores fixos saíram do código (`MeuTokenJWT`, `FuncionarioService`) e o servidor recusa subir sem `JWT_SECRET`; o `consolidado.txt` foi regenerado pelo `src/context.py`. Os valores do `.env` local não mudaram e continuam no histórico do Git. Conferido: e2e "servidor não sobe sem JWT_SECRET" e `git grep` sem os valores antigos.

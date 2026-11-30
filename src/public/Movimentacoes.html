@@ -11,7 +11,7 @@
     .page-title h1 { margin: 0; color: #0f2a4d; font-size: 24px; }
     .page-title p { margin: 5px 0 22px; color: #667085; font-size: 14px; }
     .grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(360px, .9fr); gap: 20px; align-items: start; }
-    .card { background: #fff; border: 1px solid #c7cbd1; border-radius: 6px; margin-bottom: 20px; }
+    .card { background: #fff; border: 1px solid #c7cbd1; border-radius: 6px; margin-bottom: 20px; min-width: 0; }
     .card-header { background: #f1f2f4; border-bottom: 1px solid #c7cbd1; padding: 13px 20px; }
     .card-header h2 { color: #0f2a4d; font-size: 14px; margin: 0; text-transform: uppercase; }
     .card-body { padding: 20px; }
@@ -42,13 +42,15 @@
     .btn-remover { width: auto; padding: 6px 10px; background: #fff; border: 1px solid #a6231e; color: #a6231e; font-size: 12px; }
     .message { min-height: 18px; margin-top: 12px; font-size: 13px; }
     .message.ok { color: #1c7a3e; } .message.error { color: #a6231e; }
+    /* A tabela rola dentro do cartão em vez de alargar a página no celular. */
+    #historico { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; }
     th { color: #667085; font-size: 11px; text-align: left; text-transform: uppercase; border-bottom: 2px solid #c7cbd1; padding: 8px; }
     td { border-bottom: 1px solid #eef0f3; padding: 10px 8px; font-size: 13px; }
     .badge { border-radius: 12px; padding: 4px 9px; font-size: 11px; font-weight: bold; }
     .badge.entrada { color: #1c7a3e; background: #e7f4ec; } .badge.saida { color: #a6231e; background: #fbe9e8; }
     .empty { color: #667085; text-align: center; padding: 25px 10px; font-size: 13px; }
-    @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } .two { grid-template-columns: 1fr; } }
+    @media (max-width: 760px) { .grid { grid-template-columns: minmax(0, 1fr); } .two { grid-template-columns: minmax(0, 1fr); } }
   </style>
 </head>
 <body>
@@ -60,19 +62,20 @@
         <div class="card-header"><h2>Nova movimentação</h2></div>
         <div class="card-body">
           <div class="two">
-            <div class="field"><label for="matricula-aluno">Matrícula do aluno</label><input id="matricula-aluno" placeholder="Digite a matrícula e pressione Enter" autocomplete="off"></div>
+            <div class="field"><label for="matricula-aluno">Matrícula do aluno</label><input id="matricula-aluno" placeholder="Digite a matrícula" autocomplete="off" enterkeyhint="done"></div>
             <div class="field"><label for="nome-aluno">Nome do aluno</label><input id="nome-aluno" placeholder="Preenchido pela matrícula" readonly></div>
           </div>
-          <p class="hint">Digite a matrícula de cada aluno e pressione Enter. Os dados só serão gravados ao finalizar a lista.</p>
+          <p class="hint">Preencha os campos de cada aluno e toque em <strong>Adicionar à lista</strong> (ou pressione Enter na matrícula). Os dados só serão gravados ao finalizar a lista.</p>
           <div class="two">
               <div class="field"><label for="data">Data</label><input id="data" type="date"></div>
-              <div class="field"><label for="horario">Horário</label><select id="horario"><optgroup label="Manhã"><option value="07:50">07:50</option><option value="08:40">08:40</option><option value="09:50">09:50</option><option value="10:40">10:40</option><option value="11:40">11:40</option></optgroup><optgroup label="Tarde"><option value="13:00">13:00</option><option value="13:50">13:50</option><option value="14:40">14:40</option><option value="15:30">15:30</option><option value="16:20">16:20</option><option value="17:00">17:00</option></optgroup></select></div>
+              <div class="field"><label for="horario">Horário</label><select id="horario"><optgroup label="Manhã"><option value="07:50">07:50</option><option value="08:40">08:40</option><option value="09:50">09:50</option><option value="10:40">10:40</option><option value="11:40">11:40</option></optgroup><optgroup label="Tarde"><option value="13:30">13:30</option><option value="14:20">14:20</option><option value="15:20">15:20</option><option value="16:10">16:10</option><option value="17:00">17:00 (só saída)</option></optgroup></select></div>
           </div>
           <div class="two">
-            <div class="field"><label for="motivo">Motivo</label><select id="motivo"><option value="">Selecione</option><option value="com responsável">Com responsável</option><option value="atestado">Atestado</option><option value="orientação">Orientação</option><option value="bilhete">Bilhete</option></select></div>
+            <div class="field"><label for="motivo">Motivo</label><select id="motivo"><option value="">Selecione</option><option value="atraso">Atraso</option><option value="com responsável">Com responsável</option><option value="atestado">Atestado</option><option value="orientação">Orientação</option><option value="bilhete">Bilhete</option></select></div>
             <div class="field"><label for="arquivo">Imagem (opcional, JPG ou PNG, até 5 MB)</label><input id="arquivo" type="file" accept="image/jpeg,image/png"></div>
           </div>
           <div class="field"><label>Movimento</label><div class="tipo"><label class="entrada"><input type="radio" name="tipo" value="entrada" checked><span>Entrada</span></label><label class="saida"><input type="radio" name="tipo" value="saida"><span>Saída</span></label></div></div>
+          <button class="btn" id="adicionar-aluno" type="button">Adicionar à lista</button>
           <div id="mensagem" class="message" role="status"></div>
         </div>
       </section>
@@ -272,17 +275,24 @@
     }
     $('matricula-aluno').addEventListener('input', buscarAlunoPorMatricula);
     $('matricula-aluno').addEventListener('keydown', evento => { if (evento.key === 'Enter') { evento.preventDefault(); adicionarNaLista(); } });
+    $('adicionar-aluno').addEventListener('click', adicionarNaLista);
+    // 17:00 é o fim das aulas: só existe como saída.
+    function ajustarHorarioFinal() {
+      const opcao = $('horario').querySelector('option[value="17:00"]');
+      opcao.disabled = document.querySelector('input[name="tipo"]:checked').value === 'entrada';
+      if (opcao.disabled && $('horario').value === '17:00') $('horario').value = '16:10';
+    }
+    document.querySelectorAll('input[name="tipo"]').forEach(radio => radio.addEventListener('change', ajustarHorarioFinal));
+    ajustarHorarioFinal();
     $('finalizar-lista').addEventListener('click', finalizarLista);
 
     function campoCsv(valor) {
       const texto = String(valor == null ? '' : valor);
       return `"${texto.replace(/"/g, '""')}"`;
     }
-    function baixarCsv(nomeArquivo, cabecalhos, linhas) {
-      const conteudo = [
-        cabecalhos.map(campoCsv).join(';'),
-        ...linhas.map(linha => linha.map(campoCsv).join(';'))
-      ].join('\r\n');
+    // Sem linha de cabeçalho: o arquivo de faltas leva somente os dados.
+    function baixarCsv(nomeArquivo, linhas) {
+      const conteudo = linhas.map(linha => linha.map(campoCsv).join(';')).join('\r\n');
       const arquivo = new Blob(["\uFEFF", conteudo], { type: 'text/csv;charset=utf-8' });
       const url = URL.createObjectURL(arquivo);
       const link = document.createElement('a');
@@ -338,7 +348,8 @@
         };
         const [linhas, nome] = opcoes[tipo];
         const prefixo = `fechamento-${fechamento.data}-${nome}`;
-        baixarCsv(`${prefixo}.csv`, ['Ano', 'Codigo da Disciplina', 'Data', 'Horário início de cada aula', 'Matricula', 'Motivo'],
+        // Colunas: ano; código da disciplina; data; início da aula; matrícula; motivo.
+        baixarCsv(`${prefixo}.csv`,
           linhas.map(item => [item.ano, item.codDisciplina, item.data, item.horarioInicio, item.matricula, item.motivo]));
         baixarCsvEmails(`${prefixo}-emails-dos-pais.csv`, `E-MAILS DOS PAIS - ${nome.toUpperCase()}`, linhas.map(item => item.emailPai));
         mostrarMensagemFechamento('Arquivos CSV baixados com sucesso.', 'ok');

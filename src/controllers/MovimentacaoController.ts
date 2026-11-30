@@ -4,6 +4,7 @@ import fs from "fs";
 import { MovimentacaoService } from "../services/MovimentacaoService";
 import { Movimentacao } from "../models/Movimentacao";
 import { StandardResponse } from "../http/StandardResponse";
+import { ErrorResponse } from "../http/ErrorResponse";
 import { BaseController } from "./BaseController";
 import { uploadDirMovimentacao } from "../middlewares/UploadMiddleware";
 // NOVO: logger (padrão de logs)
@@ -24,11 +25,12 @@ export class MovimentacaoController extends BaseController {
         movimentacao.nomeAluno = dados.nomeAluno;
         movimentacao.matricula = dados.matricula;
         const data = String(dados.data || "");
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || isNaN(Date.parse(data)) || new Date(data).toISOString().slice(0, 10) !== data) throw new Error("Data inválida.");
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || isNaN(Date.parse(data)) || new Date(data).toISOString().slice(0, 10) !== data) throw new ErrorResponse(400, "Data inválida.");
         movimentacao.data = new Date(data);
         movimentacao.horario = dados.horario;
         movimentacao.tipo = dados.tipo;
         movimentacao.motivo = dados.motivo || "";
+        movimentacao.validarNovoRegistro();
         return movimentacao;
     };
 
