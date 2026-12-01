@@ -6,8 +6,6 @@
 
 - **P-019** · 2026-11-24 · Entradas e Saídas não tem como excluir nem corrigir o horário ou o tipo de uma movimentação gravada por engano. Quem registra o aluno às 07:50 e depois às 08:40 fica com as duas no histórico do dia (parece "atrasado duplicado") e o fechamento usa as duas. Reenviar o mesmo aluno, dia, horário e tipo só troca o motivo. Não foi feito agora porque não estava no pedido de 24/11 e muda a regra de gravação; a correção seria um botão de excluir (exclusão lógica) no histórico, para Processo Pedagógico.
 
-- **P-020** · 2026-11-24 · Enviar ao GitHub (`origin/main`, `helioesperidiao/faltas`) os commits de 24/11 (`4a8fa04`, `0cab967` e seguintes). O push foi recusado com 403 porque o `git` e o `gh` só têm a conta `Todeschiniii`, que tem leitura no original; é preciso entrar com a conta LuanaPin-Cruz (`gh auth login` e `gh auth setup-git`) e repetir `git push origin main`.
-
 ## Testes sugeridos ao usuário
 
 - **P-018** · 2026-11-24 · Em Entradas e Saídas, com o sistema atualizado: (1) clicar em **Ver imagem** de uma movimentação com anexo e conferir que a imagem abre numa nova aba (o navegador do teste automático bloqueia abas novas, então só a pessoa confirma); (2) com os dados reais da escola, gerar os CSVs de atrasados, antecipados, dia inteiro e geral de um dia em que houve falta e atraso, e comparar com o painel de frequência: quem aparece `Atrasado` ou `Ausente` no painel tem de estar no CSV geral, e quem está `Atrasado` no de atrasados. Defeito: aluno com falta no painel e fora do CSV, ou a mesma aula repetida no mesmo arquivo.
@@ -15,6 +13,8 @@
 - **P-021** · 2026-11-30 · Num celular de verdade, em Entradas e Saídas: escolher **Saída**, tocar em **Adicionar à lista** e **Finalizar**; abrir um CSV de faltas e conferir que o sistema que o recebe aceita o arquivo sem a linha de cabeçalho. Defeito: botão que não responde, página rolando para o lado ou arquivo recusado.
 
 ## Resolvidas
+
+- **P-020** · aberta em 2026-11-24 · resolvida em 2026-12-01 · Enviar os commits de 24/11 ao GitHub (push recusado com 403 pela conta `Todeschiniii`, só leitura) → o usuário entrou com a conta LuanaPin-Cruz no `gh` e a `main` foi enviada com a credencial dela (`d78ec49..7062e33`, push normal, incluindo o ajuste de 30/11). O `git` deste PC ainda aponta para a conta antiga: rodar `gh auth setup-git` para os próximos envios. Conferido: `origin/main` igual à `main` local.
 
 - **P-001** · aberta em 2026-11-16 · resolvida em 2026-11-17 · Segredos no repositório (`.env` versionado; senha do admin e `JWT_SECRET` fixos no código e no `src/consolidado.txt`) → por decisão do usuário, só tirar do Git: `.env` deixou de ser versionado (`.gitignore`), foi criado `.env.example`, os valores fixos saíram do código (`MeuTokenJWT`, `FuncionarioService`) e o servidor recusa subir sem `JWT_SECRET`; o `consolidado.txt` foi regenerado pelo `src/context.py`. Os valores do `.env` local não mudaram e continuam no histórico do Git. Conferido: e2e "servidor não sobe sem JWT_SECRET" e `git grep` sem os valores antigos.
 - **P-002** · aberta em 2026-11-16 · resolvida em 2026-11-17 · Token de funcionário excluído valia por até 60 dias → o `JwtMiddleware` confere no banco, com cache de 1 minuto, se o funcionário está ativo e qual o cargo atual; alterar ou excluir limpa o cache na hora. Conferido: e2e "token de funcionário excluído perde o acesso na hora".
