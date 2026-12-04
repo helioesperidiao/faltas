@@ -3,6 +3,8 @@
 ## Testes automatizados
 
 Execute `npm run build` e depois `node --test tests/abonos-csv.test.cjs tests/fechamento.test.cjs tests/turmas-chamada.test.mjs tests/importacao.test.mjs` para verificar o fechamento, o CSV de abonados e o fechamento diário. Esses testes não precisam de banco de dados. `tests/fechamento.test.cjs` também confere que o painel e os CSVs classificam igual (quem chegou tarde é `Atrasado`; quem saiu e voltou perdeu aulas por saída).
+
+`node --test tests/fechamento-csv.test.cjs` verifica a geração dos quatro CSVs de faltas: dados sem cabeçalho, com cinco colunas e sem o motivo, além do arquivo de e-mails correspondente.
 ```bash
 npm test
 ```

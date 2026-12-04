@@ -348,9 +348,9 @@
         };
         const [linhas, nome] = opcoes[tipo];
         const prefixo = `fechamento-${fechamento.data}-${nome}`;
-        // Colunas: ano; código da disciplina; data; início da aula; matrícula; motivo.
+        // Colunas: ano; código da disciplina; data; início da aula; matrícula.
         baixarCsv(`${prefixo}.csv`,
-          linhas.map(item => [item.ano, item.codDisciplina, item.data, item.horarioInicio, item.matricula, item.motivo]));
+          linhas.map(item => [item.ano, item.codDisciplina, item.data, item.horarioInicio, item.matricula]));
         baixarCsvEmails(`${prefixo}-emails-dos-pais.csv`, `E-MAILS DOS PAIS - ${nome.toUpperCase()}`, linhas.map(item => item.emailPai));
         mostrarMensagemFechamento('Arquivos CSV baixados com sucesso.', 'ok');
       } catch (erro) {
